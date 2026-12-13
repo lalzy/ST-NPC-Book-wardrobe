@@ -2,12 +2,13 @@
 // chat's NPC copies and on personas. Cards and chats saved before this extension existed keep their wardrobe in NPC
 // Book's old top-level `wardrobe` field; it is read from there until the wardrobe is saved here.
 
-import { mountGenerator } from './generator.js';
+import { mountAssistGenerator, mountGenerator } from './generator.js';
 import { SLOT_LABEL, api, clone, inferSlots, normalize, normalizeSlots, resolveOutfit, uniqueId, xt } from './host.js';
 import { DEFAULT_GROWTH_RULE, mountSettings, settings } from './settings.js';
 import { mountWardrobe } from './wardrobeEditor.js';
 
 export const ID = 'wardrobe';
+let refreshLibraryWardrobe = null;
 
 /** A character's wardrobe items: this extension's data, else NPC Book's older top-level `wardrobe`. */
 export function itemsOf(data, subject) {
@@ -30,12 +31,13 @@ function addItems(items, raws) {
     return { items: out, added };
 }
 
-/** Wardrobe tab / sheet: generator + editor on the draft `data`, filled from older data the first time. */
-function renderSheet(host, data, legacySubject, who, note) {
+/** Wardrobe tab / sheet: optional inline generator + editor on the draft `data`, filled from older data the first time. */
+function renderSheet(host, data, legacySubject, who, note, { inlineGenerator = true } = {}) {
     if (!Array.isArray(data.items)) data.items = clone(itemsOf(null, legacySubject));
-    host.html(`${note ? `<small class="npcb-dim">${note}</small>` : ''}<div class="npcbw-gen-host"></div><div class="npcbw-ed-host"></div>`);
+    host.html(`${note ? `<small class="npcb-dim">${note}</small>` : ''}${inlineGenerator ? '<div class="npcbw-gen-host"></div>' : ''}<div class="npcbw-ed-host"></div>`);
     const ed = mountWardrobe(host.find('.npcbw-ed-host'), data, { key: legacySubject?.id || 'persona' });
-    mountGenerator(host.find('.npcbw-gen-host'), data, who, () => ed.refresh());
+    if (inlineGenerator) mountGenerator(host.find('.npcbw-gen-host'), data, who, () => ed.refresh());
+    return ed;
 }
 
 export async function register() {
@@ -48,9 +50,20 @@ export async function register() {
             label: 'Wardrobe',
             icon: 'fa-users-viewfinder',
             render(host, { data, template, scope }) {
-                renderSheet(host, data, template, () => template, scope === 'instance'
+                const isLibrary = scope === 'template';
+                const ed = renderSheet(host, data, template, () => template, scope === 'instance'
                     ? 'This chat\'s own wardrobe. Changes stay in this chat; the Library card is not touched.'
-                    : 'The clothing this NPC owns. Each chat starts from this list; set what they wear on the Outfit tab.');
+                    : 'The clothing this NPC owns. Each chat starts from this list; set what they wear on the Outfit tab.',
+                    { inlineGenerator: !isLibrary });
+                if (isLibrary) refreshLibraryWardrobe = () => ed.refresh();
+            },
+            renderAssist(panel, { data, template, isNew, id, readCard, close }) {
+                if (!Array.isArray(data.items)) data.items = clone(itemsOf(null, template));
+                const who = () => {
+                    const live = typeof readCard === 'function' ? readCard() : null;
+                    return live ? { ...(template || {}), ...live, traits: live.identity || template?.traits } : (template || {});
+                };
+                mountAssistGenerator(panel, data, who, () => refreshLibraryWardrobe?.(), { key: isNew ? '__new__' : (id || '__default__'), close });
             },
         },
         // Also a tab in a chat NPC's popover, next to State and Outfit (saved with that popover's Save).

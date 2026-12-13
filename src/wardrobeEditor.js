@@ -61,7 +61,7 @@ export function mountWardrobe(host, data, { key = '', onChange } = {}) {
         const filtering = !!(q || st.slot);
         let items = data.items.filter(i => (!st.slot || i.slots.includes(st.slot)) && (!q || normalize(`${i.name} ${i.note || ''}`).includes(q)));
         let html = '';
-        if (!data.items.length) html = '<div class="npcb-empty">No clothing yet. Add items below, or use ✨ Generate.</div>';
+        if (!data.items.length) html = '<div class="npcb-empty">No clothing yet. Add items below, or use ✨ Assist.</div>';
         else if (!items.length) html = '<div class="npcb-empty">No matching items.</div>';
         else if (st.sort === 'slot') {
             for (const x of SLOTS) {
