@@ -31,12 +31,31 @@ function addItems(items, raws) {
     return { items: out, added };
 }
 
+/** Add any worn outfit items from `subject` that are not yet in `items`. Returns { items, added }. */
+function syncOutfitToItems(items, subject) {
+    const worn = resolveOutfit(subject?.outfit, subject?.wardrobe || []);
+    return addItems(items, worn.map(w => ({ id: w.id, name: w.name, slots: w.slots })));
+}
+
 /** Wardrobe tab / sheet: optional inline generator + editor on the draft `data`, filled from older data the first time. */
-function renderSheet(host, data, legacySubject, who, note, { inlineGenerator = true } = {}) {
+function renderSheet(host, data, legacySubject, who, note, { inlineGenerator = true, syncOutfit = null } = {}) {
     if (!Array.isArray(data.items)) data.items = clone(itemsOf(null, legacySubject));
-    host.html(`${note ? `<small class="npcb-dim">${note}</small>` : ''}${inlineGenerator ? '<div class="npcbw-gen-host"></div>' : ''}<div class="npcbw-ed-host"></div>`);
+    const head = `<div class="npcb-row" style="align-items:center;gap:8px;margin-bottom:4px">
+        ${note ? `<small class="npcb-dim" style="flex:1">${note}</small>` : '<span style="flex:1"></span>'}
+        ${syncOutfit ? '<div class="menu_button npcbw-sync-outfit" style="width:auto;margin:0;padding:3px 8px;font-size:.82em" title="Copy any items currently worn on the Outfit tab into this wardrobe"><i class="fa-solid fa-shirt"></i> + Add worn outfit</div>' : ''}
+    </div>`;
+    host.html(`${head}${inlineGenerator ? '<div class="npcbw-gen-host"></div>' : ''}<div class="npcbw-ed-host"></div>`);
     const ed = mountWardrobe(host.find('.npcbw-ed-host'), data, { key: legacySubject?.id || 'persona' });
     if (inlineGenerator) mountGenerator(host.find('.npcbw-gen-host'), data, who, () => ed.refresh());
+    host.off('.npcbwsync');
+    if (syncOutfit) {
+        host.on('click.npcbwsync', '.npcbw-sync-outfit', () => {
+            const added = syncOutfit();
+            ed.refresh();
+            if (added > 0) toastr.success(`Added ${added} worn outfit item${added === 1 ? '' : 's'} to wardrobe.`, 'NPC Book — Wardrobe');
+            else toastr.info('All worn outfit items are already in the wardrobe (save the card to sync newly added draft items).', 'NPC Book — Wardrobe');
+        });
+    }
     return ed;
 }
 
@@ -49,13 +68,35 @@ export async function register() {
         cardTab: {
             label: 'Wardrobe',
             icon: 'fa-users-viewfinder',
-            render(host, { data, template, scope }) {
+            render(host, { data, template, isNew, id, scope }) {
                 const isLibrary = scope === 'template';
+                if (!Array.isArray(data.items)) data.items = clone(itemsOf(null, template));
+                // On new cards created with an initial outfit (e.g. ST card import), populate the wardrobe immediately.
+                if (isNew && Array.isArray(template?.outfit) && template.outfit.length) {
+                    const r = syncOutfitToItems(data.items, template);
+                    if (r.added.length) data.items = r.items;
+                }
+                const syncOutfit = () => {
+                    const live = isLibrary ? (id ? api.getLibrary()?.[id] : null) : (id ? api.getChatScene()?.instances?.[id] : null);
+                    let r = syncOutfitToItems(data.items, template);
+                    if (live) r = syncOutfitToItems(r.items, live);
+                    const count = r.items.length - data.items.length;
+                    data.items = r.items;
+                    return count;
+                };
                 const ed = renderSheet(host, data, template, () => template, scope === 'instance'
                     ? 'This chat\'s own wardrobe. Changes stay in this chat; the Library card is not touched.'
                     : 'The clothing this NPC owns. Each chat starts from this list; set what they wear on the Outfit tab.',
-                    { inlineGenerator: !isLibrary });
+                    { inlineGenerator: !isLibrary, syncOutfit });
                 if (isLibrary) refreshLibraryWardrobe = () => ed.refresh();
+            },
+            // Whenever a card (or chat instance) is saved, ensure every item in its outfit is also in its wardrobe.
+            onSave({ id, scope, data }) {
+                const card = scope === 'template' ? api.getLibrary()?.[id] : api.getChatScene()?.instances?.[id];
+                if (!card) return;
+                const have = itemsOf(data, card);
+                const r = syncOutfitToItems(have, card);
+                if (r.added.length) api.setExtData(id, ID, { ...(data || {}), items: r.items }, { scope });
             },
             renderAssist(panel, { data, template, isNew, id, readCard, close }) {
                 if (!Array.isArray(data.items)) data.items = clone(itemsOf(null, template));
